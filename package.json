@@ -1,0 +1,1 @@
+{"name":"people-ledger","version":"1.0.0","private":true,"type":"module","scripts":{"test":"node --test","build":"node --check src/index.js && node --check public/app.js","deploy":"wrangler deploy","db:migrate":"wrangler d1 migrations apply people-ledger --remote"},"devDependencies":{"wrangler":"^4.0.0"}}

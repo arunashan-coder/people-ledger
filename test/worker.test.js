@@ -1,0 +1,24 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {readFileSync} from 'node:fs';
+import worker from '../src/index.js';
+test('authentication, import deduplication and private persistence',async()=>{
+ const sql=new DatabaseSync(':memory:');sql.exec(readFileSync(new URL('../migrations/0001_initial.sql',import.meta.url),'utf8'));
+ const prep=(q,args=[])=>({bind:(...a)=>prep(q,a),run:async()=>sql.prepare(q).run(...args),all:async()=>({results:sql.prepare(q).all(...args)}),first:async()=>sql.prepare(q).get(...args)});
+ const env={DB:{prepare:prep,batch:async qs=>{sql.exec('BEGIN');try{for(let q of qs)await q.run();sql.exec('COMMIT')}catch(e){sql.exec('ROLLBACK');throw e}}},OWNER_PASSWORD:'test-password-long-enough',SESSION_SECRET:'a-test-only-secret-with-32-characters',ASSETS:{fetch:async()=>new Response('public shell')}};
+ let session='';const req=(p,body,origin='https://ledger.example')=>worker.fetch(new Request('https://ledger.example'+p,{method:body===undefined?'GET':'POST',headers:{origin,cookie:session,'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body)}),env);
+ assert.equal((await req('/api/state')).status,401);
+ assert.equal((await req('/api/login',{password:'wrong'})).status,401);
+ let login=await req('/api/login',{password:env.OWNER_PASSWORD});assert.equal(login.status,200);session=login.headers.get('Set-Cookie').split(';')[0];
+ assert.equal((await req('/api/import',{people:[]},'https://evil.example')).status,403);
+ const person={n:'Sample Person',c:'Example Freight',r:'Director',d:'2026-01-01',u:'https://www.linkedin.com/in/example/',s:'Logistics',sen:true};
+ for(let i=0;i<2;i++)assert.equal((await req('/api/import',{people:[person]})).status,200);
+ let state=await (await req('/api/state')).json();assert.equal(state.people.length,1);
+ assert.equal((await req('/api/notes',{id:state.people[0].id,text:'Meeting notes'})).status,200);
+ assert.equal((await req('/api/items',{module:'sales',title:'Example opportunity',detail:'Follow up',status:'Open'})).status,200);
+ state=await (await req('/api/state')).json();assert.equal(state.notes[0].text,'Meeting notes');assert.equal(state.items.length,1);
+ assert.equal((await req('/api/items',{module:'watch',title:'Bad source',source:'javascript:alert(1)'})).status,400);
+ assert.equal((await req('/api/logout',{})).status,200);session='';assert.equal((await req('/api/state')).status,401);
+ assert.equal((await worker.fetch(new Request('https://ledger.example/api/state'),{})).status,503);
+});
